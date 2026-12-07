@@ -70,10 +70,23 @@ Losing the signing key means the next update needs a serial cable; keep a copy o
 
 ## Diagnostics
 
-`curl http://garage.local:8032/status` (uptime, reset reason, heap, open HomeKit sessions and
-their peak, paired controllers, presses since boot, door model, charger, temperature, last
-update check) and
-`curl http://garage.local:8032/log` (last 8 KB of log lines, timestamps in ms since boot).
-Both live in RAM only: nothing is logged to flash, and a reboot clears them. The only flash
-writes are the charger state on change, HomeKit pairing changes, the setup info when a local
-build changes it, and the one-time bootloader replacement.
+`curl http://garage.local:8032/status` and `curl http://garage.local:8032/log` (last 32 KB of
+log lines, about a week; timestamps in ms since boot). Both live in RAM only: nothing is
+logged to flash, and a reboot clears them. The only flash writes are the charger state on
+change, HomeKit pairing changes, the setup info when a local build changes it, and the
+one-time bootloader replacement.
+
+- `/log` holds our own lines plus the HomeKit SDK's (tag `hap`), which it prints with `printf`:
+  the linker routes `printf` into the log (`__wrap_printf` in `main/diag.c`). Logged: every
+  write or pairing request with its body, every event sent, session and pairing messages,
+  errors. Dropped: state reads, `GET /accessories`, response bodies (counted in `/status`).
+- `/status` counters since boot: `hk_sessions` (open now: verified connections minus sessions
+  the SDK freed), `hk_sessions_max`, `hk_connects`, `hk_controllers` (paired), `hap_writes`,
+  `hap_reads`, `hap_idle_s` (seconds since the last request from a paired controller, -1 if
+  none), `hap_db_gets` (`GET /accessories`, which an unauthenticated LAN probe also sends and
+  gets a 470 for), `pulses`; then uptime, reset reason, heap, door model, charger,
+  temperature, last update check.
+- HomeKit sessions use TCP keepalive (`CONFIG_HAP_SESSION_KEEP_ALIVE_ENABLE`): a hub
+  connection that died without closing is dropped, and logged, after about 5 min.
+- Probing from the LAN: one connection at a time, closed by the client. The HomeKit server
+  has 8 sockets and evicts the least recently used one, which can be the hub's.

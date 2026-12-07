@@ -106,6 +106,8 @@ async def main():
 
     if await read(pairing, door) != 1:
         fail("door should start closed")
+    # As the home hub does: state changes then go out as events, which /log must show.
+    await retry(lambda: pairing.subscribe([door]))
     await write(pairing, tgt, 0)
     await asyncio.sleep(2)
     if await read(pairing, door) != 2:
