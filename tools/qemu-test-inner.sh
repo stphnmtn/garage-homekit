@@ -114,9 +114,29 @@ n=$(grep -c "door pulse" "$B/qemu.log" || true)
 curl -s --max-time 5 http://127.0.0.1:18032/status > /tmp/status
 grep -q "^pulses 2$" /tmp/status && grep -q "^hk_sessions_max [1-9]" /tmp/status \
   && echo "ok   /status: $(tr '\n' ' ' < /tmp/status)" || { echo "FAIL /status"; cat /tmp/status; exit 1; }
-curl -s --max-time 5 http://127.0.0.1:18032/log | grep -E "hk connect|door open from" | head -3 | sed 's/^/     /'
-curl -s --max-time 5 http://127.0.0.1:18032/log | grep -q "door open from" && echo "ok   /log has the writes" \
+# Into a file first: with pipefail, a grep that stops reading early fails curl on a large log.
+curl -s --max-time 5 http://127.0.0.1:18032/log > /tmp/log
+grep -E "hk connect|door open from" /tmp/log | head -3 | sed 's/^/     /' || true
+grep -q "door open from" /tmp/log && echo "ok   /log has the writes" \
   || { echo "FAIL /log"; exit 1; }
+# The SDK's own output (printf) must reach /log: the request trace, its messages, keepalive.
+for want in "hap: .*PUT /characteristics" "hap: Data Received" "hap: .*Event message" \
+            "hap: Enabling Keep-Alive" "hap: HomeKit Session terminated"; do
+  grep -qE "$want" /tmp/log || { echo "FAIL: /log lacks '$want'"; cat /tmp/log; exit 1; }
+done
+grep -qE "GET /|Notification Sent|Certificate validated" /tmp/log \
+  && { echo "FAIL: /log carries lines that should be dropped"; grep -E "GET /|Notification Sent|Certificate" /tmp/log | head; exit 1; }
+echo "ok   /log has the SDK's request trace and messages, without the chatty lines"
+# What a LAN probe sends: refused, counted apart, not logged, and the session count is exact
+# once the controller has gone.
+[ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:18080/accessories)" = 470 ] \
+  || { echo "FAIL: unauthenticated GET /accessories not refused"; exit 1; }
+curl -s --max-time 5 http://127.0.0.1:18032/status > /tmp/status
+grep -q "^hk_sessions 0$" /tmp/status && grep -q "^hk_connects [1-9]" /tmp/status \
+  && grep -q "^hap_writes [1-9]" /tmp/status && grep -q "^hap_db_gets [1-9]" /tmp/status \
+  && grep -qE "^hap_idle_s [0-9]+$" /tmp/status \
+  && echo "ok   /status counters: $(grep -E '^(hk_|hap_)' /tmp/status | tr '\n' ' ')" \
+  || { echo "FAIL /status counters"; cat /tmp/status; exit 1; }
 grep -q "setup info written" "$B/qemu.log" && echo "ok   setup info provisioned into NVS" \
   || { echo "FAIL: setup info not written"; exit 1; }
 grep -q "bootloader replaced" "$B/qemu.log" && echo "ok   bootloader replaced after the first HomeKit connection" \

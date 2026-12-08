@@ -64,8 +64,8 @@ static hap_char_t *hc_cur, *hc_tgt, *hc_charger;
 static int door = DOOR_CLOSED;
 static bool charger;
 static bool hap_running;
-static int sessions;      // pair-verified HomeKit connections open now
-static int sessions_max;  // highest since boot
+static unsigned connects;  // pair-verified HomeKit connections since boot
+static int sessions_max;   // most open at once since boot
 static unsigned pulses;
 static int64_t last_pulse_us = INT64_MIN / 2;
 
@@ -209,22 +209,35 @@ static void on_button(btn_event_t ev)
 
 static void on_net(bool up) { post(up ? EV_NET_UP : EV_NET_DOWN, 0); }
 
+// Open sessions: verified connections minus the sessions the SDK has freed. Its disconnect
+// event alone undercounts closures: it is skipped when a send fails or when the server
+// evicts an idle socket.
+static int sessions_open(void)
+{
+    diag_hap_t c;
+    diag_hap_counters(&c);
+    int n = (int)(connects - c.sessions_freed);
+    return n < 0 ? 0 : n;
+}
+
 // Connection churn is the first thing to read when Home says "No response".
 static void on_hap_event(hap_event_t ev, void *data)
 {
     switch (ev) {
-    case HAP_EVENT_CTRL_CONNECTED:
-        if (++sessions > sessions_max) {
-            sessions_max = sessions;
+    case HAP_EVENT_CTRL_CONNECTED: {
+        connects++;
+        int open = sessions_open();
+        if (open > sessions_max) {
+            sessions_max = open;
         }
-        ESP_LOGI(TAG, "hk connect %.8s (%d open)", (char *)data, sessions);
+        ESP_LOGI(TAG, "hk connect %.8s (%d open)", (char *)data, open);
         post(EV_HK_CONNECTED, 0);
         break;
+    }
     case HAP_EVENT_CTRL_DISCONNECTED:
-        if (sessions > 0) {
-            sessions--;
-        }
-        ESP_LOGI(TAG, "hk disconnect %.8s (%d open)", (char *)data, sessions);
+        // Reported on a receive error, before the session is freed ("HomeKit Session
+        // terminated" follows from the SDK).
+        ESP_LOGI(TAG, "hk disconnect %.8s", (char *)data);
         break;
     case HAP_EVENT_CTRL_PAIRED:   ESP_LOGW(TAG, "hk paired %.8s", (char *)data); break;
     case HAP_EVENT_CTRL_UNPAIRED: ESP_LOGW(TAG, "hk unpaired %.8s", (char *)data); break;
@@ -244,14 +257,18 @@ static int status(char *buf, size_t len)
 {
     static const char *door_names[] = { "open", "closed", "opening", "closing" };
     float t = io_read_temperature_c();
+    diag_hap_t c;
+    diag_hap_counters(&c);
     return snprintf(buf, len,
                     "version %s\nuptime_s %lld\nreset_reason %d\nheap_free %u\nheap_min %u\n"
-                    "hk_sessions %d\nhk_sessions_max %d\nhk_controllers %d\npulses %u\n"
+                    "hk_sessions %d\nhk_sessions_max %d\nhk_connects %u\nhk_controllers %d\n"
+                    "hap_writes %u\nhap_reads %u\nhap_db_gets %u\nhap_idle_s %d\npulses %u\n"
                     "door %s\ncharger %d\ntemp_c %.1f\nupdate %s\n",
                     esp_app_get_description()->version, esp_timer_get_time() / 1000000,
                     esp_reset_reason(), (unsigned)esp_get_free_heap_size(),
-                    (unsigned)esp_get_minimum_free_heap_size(), sessions, sessions_max,
-                    hap_running ? hap_get_paired_controller_count() : -1, pulses,
+                    (unsigned)esp_get_minimum_free_heap_size(), sessions_open(), sessions_max,
+                    connects, hap_running ? hap_get_paired_controller_count() : -1,
+                    c.writes, c.reads, c.db_gets, c.idle_s, pulses,
                     door_names[door], charger, t, update_last());
 }
 
@@ -270,9 +287,9 @@ static void hap_setup(void)
 
     hap_init(HAP_TRANSPORT_ETHERNET);
     hap_register_event_handler(on_hap_event);
-#if !CONFIG_GARAGE_QEMU
-    hap_set_debug_level(HAP_DEBUG_LEVEL_WARN);
-#endif
+    // SDK messages and its request trace go to the RAM log (diag.c), which drops the
+    // chatty part: a command that arrives and fails must leave a line.
+    hap_http_debug_enable();
     hap_acc_cfg_t cfg = {
         .name = "Garage",
         .manufacturer = "Shelly (firmware maison)",
@@ -346,6 +363,8 @@ static void make_timer(esp_timer_handle_t *t, esp_timer_cb_t cb, void *arg, cons
 void app_main(void)
 {
     diag_init();
+    // Three lines per hourly update check would fill the RAM log within two days.
+    esp_log_level_set("esp-x509-crt-bundle", ESP_LOG_WARN);
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         ESP_ERROR_CHECK(nvs_flash_erase());

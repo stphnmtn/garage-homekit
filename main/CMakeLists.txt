@@ -14,3 +14,6 @@ target_add_binary_data(${COMPONENT_LIB} "${build_dir}/bootloader/bootloader.bin"
 if(GARAGE_NO_CONFIRM)  # tests only: an image that never confirms, to exercise rollback
     target_compile_definitions(${COMPONENT_LIB} PRIVATE GARAGE_NO_CONFIRM)
 endif()
+
+# The HomeKit SDK logs with printf: route it into the RAM log (diag.c, __wrap_printf).
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=printf")
