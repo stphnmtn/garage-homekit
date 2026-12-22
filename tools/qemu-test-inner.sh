@@ -109,7 +109,7 @@ sed -i 's/loop.time() + 30,/loop.time() + 900,/' \
   "$(python -c 'import aiohomekit.controller.ip.connection as c; print(c.__file__)')"
 python tools/hap_test.py 127.0.0.1 18080 "$SETUP_CODE"
 n=$(grep -c "door pulse" "$B/qemu.log" || true)
-[ "$n" = 2 ] && echo "ok   2 presses (open, re-open); close pressed nothing" \
+[ "$n" = 2 ] && echo "ok   2 presses (open sent twice, re-open); close pressed nothing" \
   || { echo "FAIL: $n door presses, want 2"; exit 1; }
 curl -s --max-time 5 http://127.0.0.1:18032/status > /tmp/status
 grep -q "^pulses 2$" /tmp/status && grep -q "^hk_sessions_max [1-9]" /tmp/status \
@@ -117,6 +117,7 @@ grep -q "^pulses 2$" /tmp/status && grep -q "^hk_sessions_max [1-9]" /tmp/status
 # Into a file first: with pipefail, a grep that stops reading early fails curl on a large log.
 curl -s --max-time 5 http://127.0.0.1:18032/log > /tmp/log
 grep -E "hk connect|door open from" /tmp/log | head -3 | sed 's/^/     /' || true
+grep -q "repeated open ignored" /tmp/log || { echo "FAIL: repeated open not ignored"; exit 1; }
 grep -q "door open from" /tmp/log && echo "ok   /log has the writes" \
   || { echo "FAIL /log"; exit 1; }
 # The SDK's own output (printf) must reach /log: the request trace, its messages, keepalive.

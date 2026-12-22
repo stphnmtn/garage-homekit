@@ -131,6 +131,16 @@ static void door_open(void)
     esp_timer_start_once(travel_timer, DOOR_TRAVEL_MS * 1000ULL);
 }
 
+static void door_open_homekit(void)
+{
+    if (door == DOOR_OPENING
+        && esp_timer_get_time() - last_pulse_us < DOOR_REPEAT_MS * 1000LL) {
+        ESP_LOGW(TAG, "repeated open ignored");
+        return;
+    }
+    door_open();
+}
+
 // Close never pulses: the door closes on its own, so only the model moves. A press during
 // closing reopens the door; that only ever happens on an explicit "open".
 static void door_close(void)
@@ -393,7 +403,7 @@ void app_main(void)
             continue;
         }
         switch (e.type) {
-        case EV_TARGET_OPEN:   door_open(); break;
+        case EV_TARGET_OPEN:   door_open_homekit(); break;
         case EV_TARGET_CLOSED: door_close(); break;
         case EV_BUTTON_SHORT:  door_open(); break;
         case EV_TRAVEL_DONE:   travel_done(); break;

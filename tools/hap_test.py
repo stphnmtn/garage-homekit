@@ -65,6 +65,17 @@ async def write(pairing, key, val):
     await retry(lambda: pairing.put_characteristics([(key[0], key[1], val)]))
 
 
+async def timed_write(pairing, key, val, pid, write_pid=None):
+    """Prepare + write, as Apple's home hub sends every door command (pid: random uint64)."""
+    conn = pairing.connection
+    res = await conn.put_json("/prepare", {"ttl": 5000, "pid": pid})
+    if res.get("status") != 0:
+        fail(f"prepare with pid {pid} refused: {res}")
+    return await conn.put_json("/characteristics", {
+        "characteristics": [{"aid": key[0], "iid": key[1], "value": val}],
+        "pid": pid if write_pid is None else write_pid})
+
+
 async def main():
     controller = SimpleNamespace(pairings={}, _char_cache=CharacteristicCacheMemory(),
                                  id_factory=lambda: "test")
@@ -108,7 +119,19 @@ async def main():
         fail("door should start closed")
     # As the home hub does: state changes then go out as events, which /log must show.
     await retry(lambda: pairing.subscribe([door]))
-    await write(pairing, tgt, 0)
+    big = 18102713115495322598  # above INT64_MAX, seen from a real hub and refused by v6
+    res = await retry(lambda: timed_write(pairing, tgt, 0, big, big + 1))
+    if not res or res["characteristics"][0]["status"] != -70410:
+        fail(f"write with the wrong pid should be refused: {res}")
+    await asyncio.sleep(1)
+    if await read(pairing, door) != 1:
+        fail("a refused write moved the door")
+    # One tap, sent twice by the hub: one press (qemu-test-inner.sh counts them).
+    for pid in (big, 2**64 - 1):
+        res = await retry(lambda pid=pid: timed_write(pairing, tgt, 0, pid))
+        if res:
+            fail(f"timed write with pid {pid} refused: {res}")
+    print("ok   timed writes with pids above INT64_MAX; wrong pid refused")
     await asyncio.sleep(2)
     if await read(pairing, door) != 2:
         fail("door should be opening")

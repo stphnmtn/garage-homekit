@@ -22,6 +22,8 @@
  *
  */
 
+#include <errno.h>
+#include <stdlib.h>
 #include <json_generator.h>
 #include <json_parser.h>
 #include <hap_platform_memory.h>
@@ -610,6 +612,29 @@ static int hap_json_obj_get_bool(jparse_ctx_t *jctx, const char *name, bool *val
     return HAP_FAIL;
 }
 
+/* garage-homekit patch: the timed write pid is a random uint64, but json_parser 2.x fails
+ * json_obj_get_int64() above INT64_MAX, so about half of all timed writes were refused.
+ */
+static int hap_json_obj_get_pid(jparse_ctx_t *jctx, uint64_t *pid)
+{
+    json_tok_t *tok = json_obj_get_val_tok(jctx, "pid", JSMN_PRIMITIVE);
+    if (!tok) {
+        return HAP_FAIL;
+    }
+    const char *start = jctx->js + tok->start;
+    if (*start < '0' || *start > '9') {
+        return HAP_FAIL;
+    }
+    char *end;
+    errno = 0;
+    uint64_t val = strtoull(start, &end, 10);
+    if (errno == ERANGE || end != jctx->js + tok->end) {
+        return HAP_FAIL;
+    }
+    *pid = val;
+    return HAP_SUCCESS;
+}
+
 static int hap_http_handle_set_char(jparse_ctx_t *jctx, char *outbuf, int buf_size,
 		httpd_req_t *req)
 {
@@ -634,7 +659,7 @@ static int hap_http_handle_set_char(jparse_ctx_t *jctx, char *outbuf, int buf_si
          */
         session->prepare_time = 0;
     }
-    if (json_obj_get_int64(jctx, "pid", (int64_t *)&pid) == OS_SUCCESS) {
+    if (hap_json_obj_get_pid(jctx, &pid) == HAP_SUCCESS) {
         /* If the pid value is present, this must be a timed write.
          * However, if there was no preceding prepare, the check below will
          * fail (as ttl will be 0) and appropriate error will be reported subsequently
@@ -1381,7 +1406,7 @@ static int hap_http_put_prepare(httpd_req_t *req)
 	httpd_resp_set_type(req, "application/hap+json");
     uint64_t pid;
     int64_t ttl;
-    if ((json_obj_get_int64(&jctx, "pid", (int64_t *)&pid) != OS_SUCCESS) ||
+    if ((hap_json_obj_get_pid(&jctx, &pid) != HAP_SUCCESS) ||
         (json_obj_get_int64(&jctx, "ttl", &ttl) != OS_SUCCESS)) {
 		snprintf(buf, sizeof(buf),"{\"status\":-70410}");
     } else {
