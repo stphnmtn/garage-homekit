@@ -20,6 +20,9 @@
 // Door opener pulse output, active low (ESPHome: GPIO2 inverted, 500 ms).
 #define PIN_DOOR           2
 #define DOOR_PULSE_MS      500
+// The home hub can send one tap as two "open" writes 0.1 s apart; a HomeKit "open" this soon
+// after a press, with the door already opening, is that same tap.
+#define DOOR_REPEAT_MS     3000
 
 // Front button, active low, input-only pin.
 #define PIN_BUTTON         35

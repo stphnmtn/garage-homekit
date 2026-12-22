@@ -9,7 +9,8 @@ accepts any image.
 
 - Door: the Shelly only presses the key fob of a shared, self-closing door. Every "open" (HomeKit
   or the button) pulses GPIO2 for 500 ms, even when the door already shows open, so a press the
-  door ignored can be re-sent. The state then goes opening (15 s), open, and is modelled closing
+  door ignored can be re-sent; only a HomeKit "open" within 3 s of a press is dropped (the hub
+  sometimes sends one tap twice). The state then goes opening (15 s), open, and is modelled closing
   on its own 32 s later (15 s). "Close" never pulses; it only moves the model. The state is a
   guess: an obstructed door is not detected. In the Home app, tapping an open door shows
   "closing"; tapping again sends a new "open".
@@ -66,7 +67,8 @@ Losing the signing key means the next update needs a serial cable; keep a copy o
   Whether the charger relay drops during the reboot (a few seconds at most) is untested.
 - Anyone who controls the GitHub account can sign: protect it with a passkey or 2FA.
 - Espressif updates are applied by hand: bump `IDF_VERSION`, re-vendor `components/` from
-  esp-homekit-sdk (record the commit in `components/VENDORED`), `idf.py update-dependencies`.
+  esp-homekit-sdk (record the commit in `components/VENDORED`, keep
+  the local patch listed there), `idf.py update-dependencies`.
 
 ## Diagnostics
 
